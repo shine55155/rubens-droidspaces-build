@@ -12,6 +12,7 @@
 | KernelSU | v3.3.2 |
 | NTsync | 社区 android12-5.10 适配版 |
 | DroidSpaces 补丁 | 官方 GKI kABI 补丁（SYSVIPC + POSIX_MQUEUE） |
+| CPU/PIDS 布局保全补丁 | 自研 13 文件补丁（尾部扩展+外挂存储，见下文） |
 | 编译器 | Clang r416183b（AOSP android12-release，与原厂一致） |
 
 ## 设计原理：GKI kABI 保全
@@ -20,7 +21,7 @@ K50 的原厂内核是模块化架构：boot 分区里只有内核本体，相�
 
 本流水线的全部设计围绕一个原则：
 
-> 只开不碰内存布局的开关；必须碰的用官方 kABI 填充位补丁垫进去；因配置变化产生的符号 CRC 漂移关闭校验放行（实际布局由补丁保证未变）。
+> 只开不碰内存布局的开关；必须碰的用官方 kABI 填充位补丁垫进去；没有填充位可用的（CPU 配额、pids 限制），把新状态搬出结构体外挂存储，结构体本身一个字节不动；因配置变化产生的符号 CRC 漂移关闭校验放行（实际布局由补丁保证未变）。
 
 同时完整复刻原厂构建环境：
 
@@ -38,11 +39,12 @@ K50 的原厂内核是模块化架构：boot 分区里只有内核本体，相�
 3. **DroidSpaces 官方 kABI 补丁**：把 SYSVIPC / POSIX_MQUEUE 需要的新字段塞进 GKI 结构体预留的填充位，结构体大小与既有字段偏移零改动（三个变体补丁自动尝试，适配不同源码版本的填充位分布）
 4. **关闭模块 CRC 校验**：开启容器选项后部分符号 CRC 必然漂移，将 `kernel/module.c` 的 `bad_version` 路径放行；实际兼容由第 3 步的填充位补丁保证
 5. **NTsync 补丁**：纯新增 `drivers/misc/ntsync.c`（Windows NT 同步原语，容器内 Wine/Proton 需要），不触碰任何既有结构体，kABI 安全
-6. **织入 KernelSU**：官方 `setup.sh` 集成到 `drivers/kernelsu`
-7. **配置叠加与校验**：`stock-rubens.config`（基线）+ `droidspaces.config`（容器增量）+ `extra.config`（微调）→ `olddefconfig` → 强制保持原厂强化配置（LTO Thin / CFI / 影子调用栈 / MTE KASAN）→ 双向校验：必开的（SYSVIPC、全套命名空间、KSU、NTSYNC 等）已开、必关的（CFS_BANDWIDTH / CGROUP_DEVICE / CGROUP_PIDS）保持关闭，任一不满足立即中止构建
-8. **编译**：产出 `Image.gz`
-9. **导出证据链**：用 `llvm-dwarfdump` 从 vmlinux 导出 18 个关键结构体的 DWARF 偏移，供与 vendor 模块期望偏移对表
-10. **上传产物**
+6. **CPU/PIDS 布局保全补丁**：自研 13 文件补丁，把 `CFS_BANDWIDTH` 与 `CGROUP_PIDS` 的全部新增状态搬出冻结结构体外挂存储（详见下文"取舍"一节），vendor 模块可见布局零变化
+7. **织入 KernelSU**：官方 `setup.sh` 集成到 `drivers/kernelsu`
+8. **配置叠加与校验**：`stock-rubens.config`（基线）+ `droidspaces.config`（容器增量）+ `extra.config`（微调）→ `olddefconfig` → 强制保持原厂强化配置（LTO Thin / CFI / 影子调用栈 / MTE KASAN）→ 双向校验：必开的（SYSVIPC、全套命名空间、KSU、NTSYNC、CFS_BANDWIDTH、CGROUP_PIDS、MACVLAN 等）已开、必关的（CGROUP_DEVICE）保持关闭，任一不满足立即中止构建
+9. **编译**：产出 `Image.gz`
+10. **导出证据链**：用 `llvm-dwarfdump` 从 vmlinux 导出 18 个关键结构体的 DWARF 偏移，供与 vendor 模块期望偏移对表
+11. **打包 AnyKernel3 刷机包并上传产物**
 
 ## 内核功能清单
 
@@ -51,28 +53,29 @@ K50 的原厂内核是模块化架构：boot 分区里只有内核本体，相�
 - 命名空间全套：PID / IPC / UTS / NET / USER
 - SysV IPC + POSIX mqueue（kABI 填充位补丁）
 - cgroup：内存限额（MEMCG + SWAP）、绑核（CPUSETS）、CPU 记账（CPUACCT）、冻结（FREEZER）、调度组（CGROUP_SCHED）、块设备 IO、cgroup BPF
+- **CPU 时间配额（CFS_BANDWIDTH / `cpu.max`，DroidSpaces Limit CPU）**——布局保全补丁实现
+- **进程数上限（CGROUP_PIDS，DroidSpaces Limit processes）**——布局保全补丁实现
+- **MACVLAN**（`--net=macvlan` 容器网络）
 - devtmpfs + 自动挂载
 - 网络：NAT 所需 netfilter 全套，含 IPv6 NAT（NAT66，容器 v6 出网）
 - KernelSU v3.3.2（root）
 - NTsync（容器内 Wine / Windows 游戏同步原语）
 - 原厂强化配置保持：LTO Thin、CFI、影子调用栈、MTE
 
-**刻意关闭**（kABI 红线，见下节）：
+**刻意关闭**：
 
-- `CFS_BANDWIDTH`（CPU 时间配额 / `cpu.max`）
-- `CGROUP_PIDS`（容器进程数上限）
-- `CGROUP_DEVICE`（device cgroup）
+- `CGROUP_DEVICE`（device cgroup，v1 接口；布局保全补丁未覆盖，且 cgroup v2 下设备隔离由 eBPF 承担）
 
-## 已知取舍与平替
+## 已知取舍：两个"不可能"是怎么变成可能的
 
-上述三个开关会改变 vendor 模块内联读取的结构体布局（`CFS_BANDWIDTH` 往 `struct rq` 中段插字段；`CGROUP_DEVICE` / `CGROUP_PIDS` 增大 `CGROUP_SUBSYS_COUNT`、撑大 `css_set->subsys[]` 数组），开启即模块崩溃，且 5.10 GKI 没有对应填充位补丁——这是所有 GKI 机型社区内核的共同取舍（K60 Pro、小米 12 系列等同样关闭）。
+上游内核里，`CFS_BANDWIDTH` 和 `CGROUP_PIDS` 这两个开关的实现方式是**把新字段直接塞进冻结结构体**：前者往 `struct cfs_rq` / `struct task_group` 中段插限流字段，后者增大 `CGROUP_SUBSYS_COUNT`、撑大 `css_set->subsys[]` 等数组——原厂 vendor 模块按旧偏移内联读取这些结构体，开启即崩溃。所以官方 GKI 文档直接把这两个选项注释掉，旗舰机社区内核也普遍放弃。
 
-实际影响与平替：
+本项目的补丁没有用上游的"塞法"，而是**把新状态整体搬出结构体外**，结构体本身一字节不动：
 
-- DroidSpaces app 中 **Limit CPU** 与 **Limit processes** 两项会被灰掉（app 探测内核后诚实降级，CLI 跳过并警告），其余全部可用：内存限额、绑核、冻结、NAT / IPv6、端口转发、开机自启、Sandboxing、Volatile 等
-- **限制进程数**：容器内 `ulimit -u <N>`（rlimit，fork 时同步拒绝）；systemd 发行版可用 `DefaultLimitNPROC=`
-- **限制 CPU**：绑核（`--cpuset-cpus`）圈定核数；限单进程可用 `cpulimit`
-- **device 隔离**：容器默认使用干净的 `/dev`，不暴露宿主设备节点
+- **CPU 配额**：新状态装进独立的新结构体 `cfs_rq_bandwidth`（每个 task_group 按 CPU 一维数组索引），挂在**分配包装器尾部**（`task_group_allocation = task_group + cfs_bandwidth_state`，分配时拼在公开对象后面）——不在 `struct task_group` / `struct cfs_rq` 内部加任何字段；静态的 `root_task_group` 配独立静态存储
+- **pids 限制**：`enum cgroup_subsys_id` 的既有 ID 和 `CGROUP_SUBSYS_COUNT` 上界原样冻结，pids 拿到**越界 ID**（`pids_cgrp_id = CGROUP_SUBSYS_COUNT`）；它的 `css` 指针不进 `cset->subsys[]` 数组，改存到 `css_set` 分配尾部的 `css_set_pids_kabi` 外挂区；所有访问经 `css_set_subsys()` / `css_set_pids()` 访问器重定向——老子系统读老数组老偏移，pids 走外挂区，互不相扰
+
+效果：DroidSpaces app 的 Requirements 检查除 device cgroup 外全绿，Limit CPU 与 Limit processes 可正常调节，`module_layout` 指纹保持 `0x7c24b32d` 与原厂一致，vendor 模块照常加载。**代价**是这类"外挂"实现走的是非上游代码路径，升级内核源码版本时补丁需要重新适配——这是全功能与 kABI 保全之间的工程折中。
 
 ## 产物说明（Actions Artifacts）
 
@@ -102,6 +105,8 @@ K50 的原厂内核是模块化架构：boot 分区里只有内核本体，相�
 | `extra.config` | 与原厂的仅有差异：LTO Full→Thin、关闭 TRIM_UNUSED_KSYMS、固定版本串 |
 | `ak3-rubens/anykernel.sh` | AnyKernel3 刷机包的 rubens 专用配置（内核-only 替换，实机验证） |
 | `patches/ntsync/` | NTsync 驱动补丁（基础补丁 + android12-5.10 适配） |
+| `patches/cpu-pids/kabi-cfs-bandwidth-cgroup-pids-5.10.patch` | CPU 配额 + pids 限制的 kABI 布局保全补丁（13 文件，1487 行） |
+| `.github/workflows/release.yml` | 发布工作流：从指定构建 run 取产物，创建 GitHub Release |
 
 ## 维护指南
 

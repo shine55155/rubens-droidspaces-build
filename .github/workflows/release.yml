@@ -1,0 +1,65 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '发布标签（如 v3.3.2）'
+        required: true
+      title:
+        description: '发布标题'
+        required: true
+      run_id:
+        description: '构建 run ID（从中下载产物）'
+        required: true
+      notes:
+        description: '发布说明（可多行，自动附 SHA256）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    name: 从构建产物创建 GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: 下载构建产物
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        gh run download "${{ inputs.run_id }}" -n anykernel3_zip -D /tmp/ak3
+        gh run download "${{ inputs.run_id }}" -n kernel_images -D /tmp/kimg
+        echo "===== AnyKernel3 刷机包 ====="
+        ls -la /tmp/ak3
+        echo "===== 内核镜像 ====="
+        ls -la /tmp/kimg
+
+    - name: 创建 Release 并上传资产
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        {
+          echo "${{ inputs.notes }}"
+          echo ""
+          echo "## SHA256"
+          sha256sum /tmp/ak3/rubens-droidspaces-AnyKernel3.zip /tmp/kimg/Image.gz \
+            | sed 's|/tmp/ak3/||; s|/tmp/kimg/||'
+        } > /tmp/notes.md
+        gh release create "${{ inputs.tag }}" \
+          --target "$GITHUB_SHA" \
+          --title "${{ inputs.title }}" \
+          --notes-file /tmp/notes.md \
+          /tmp/ak3/rubens-droidspaces-AnyKernel3.zip \
+          /tmp/kimg/Image.gz \
+          /tmp/kimg/built-config.txt \
+          /tmp/kimg/kernel-release.txt \
+          /tmp/kimg/Module.symvers
+        echo "===== Release 创建完成 ====="
+        gh release view "${{ inputs.tag }}" --json url,assets -q '.url, (.assets[] | .name)'
