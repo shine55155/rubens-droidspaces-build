@@ -78,14 +78,15 @@ K50 的原厂内核是模块化架构：boot 分区里只有内核本体，相�
 
 | 产物 | 内容 |
 |---|---|
-| `kernel_images` | `Image.gz`（刷机用）、`Image`、`built-config.txt`（最终内核配置）、`kernel-release.txt`（版本串）、`Module.symvers`（符号 / CRC 指纹表） |
+| `anykernel3_zip` | **可直接刷入的 AnyKernel3 刷机包**（内核-only 替换，用带 root 的刷内核工具刷入即可） |
+| `kernel_images` | `Image.gz`（内核本体）、`Image`、`built-config.txt`（最终内核配置）、`kernel-release.txt`（版本串）、`Module.symvers`（符号 / CRC 指纹表） |
 | `struct_offsets` | 18 个关键结构体的 DWARF 布局导出，用于与 vendor 模块期望偏移对表（kABI 验证证据链） |
 | `vmlinux_debug` | gzip 压缩的 vmlinux（含 DWARF），本地可用 pyelftools 复查 |
 
 ## 刷入方法
 
-1. Actions 页面手动触发构建（`workflow_dispatch`），完成后下载 `kernel_images` 产物
-2. 用 KernelFlasher（或惯用的 AnyKernel3 / Magisk 打包流程）把 `Image.gz` 替换进 boot 分区
+1. Actions 页面手动触发构建（`workflow_dispatch`），完成后下载 `anykernel3_zip` 产物——这就是可直接刷入的刷机包
+2. 用 KernelFlasher / Franco Kernel Manager 等带 root 的刷内核工具刷入（AnyKernel3 会现场拆开 boot 分区只替换内核字节，ramdisk 与引导头原样保留）
 3. 重启后 `uname -r` 应显示 `5.10.209-android12-9-00019-g4ea09a298bb4-ab12292661`（与原厂一致）
 4. KernelSU 管理器应识别版本 v3.3.2（Manager 版本号 32767）
 
@@ -99,6 +100,7 @@ K50 的原厂内核是模块化架构：boot 分区里只有内核本体，相�
 | `stock-rubens.config` | 原厂内核完整配置（基线，勿动） |
 | `droidspaces.config` | 容器功能增量配置（含取舍说明注释） |
 | `extra.config` | 与原厂的仅有差异：LTO Full→Thin、关闭 TRIM_UNUSED_KSYMS、固定版本串 |
+| `ak3-rubens/anykernel.sh` | AnyKernel3 刷机包的 rubens 专用配置（内核-only 替换，实机验证） |
 | `patches/ntsync/` | NTsync 驱动补丁（基础补丁 + android12-5.10 适配） |
 
 ## 维护指南
