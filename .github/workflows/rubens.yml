@@ -208,8 +208,27 @@ jobs:
         echo "===== module_layout 指纹（原厂期望 0x7c24b32d，本版本已关闭 CRC 校验，仅记录）====="
         grep -E "module_layout" "$SYMVER" || true
 
+    - name: 打包 AnyKernel3 刷机包（内核-only 替换，产物直接可刷）
+      run: |
+        cd $GITHUB_WORKSPACE/kernel_workspace
+        git clone -q --depth=1 https://github.com/osm0sis/AnyKernel3
+        rm -f AnyKernel3/anykernel.sh
+        cp $GITHUB_WORKSPACE/ak3-rubens/anykernel.sh AnyKernel3/anykernel.sh
+        cp android-kernel/out/arch/arm64/boot/Image.gz AnyKernel3/
+        cd AnyKernel3
+        rm -rf .git* README.md ramdisk modules patch
+        zip -r9 -q $GITHUB_WORKSPACE/kernel_workspace/rubens-droidspaces-AnyKernel3.zip .
+        echo "===== 刷机包内容 ====="
+        unzip -l $GITHUB_WORKSPACE/kernel_workspace/rubens-droidspaces-AnyKernel3.zip
+
     - name: 上传内核镜像与最终配置
       uses: actions/upload-artifact@v4
       with:
         name: kernel_images
         path: kernel_workspace/kernel_images/*
+
+    - name: 上传 AnyKernel3 刷机包
+      uses: actions/upload-artifact@v4
+      with:
+        name: anykernel3_zip
+        path: kernel_workspace/rubens-droidspaces-AnyKernel3.zip
