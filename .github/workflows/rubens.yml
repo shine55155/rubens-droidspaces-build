@@ -99,7 +99,7 @@ jobs:
     - name: 织入 KernelSU
       run: |
         cd $GITHUB_WORKSPACE/kernel_workspace/android-kernel
-        curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s v3.3.1
+        curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s v3.3.2
         echo "--- 集成结果检查 ---"
         test -e drivers/kernelsu
         grep -q 'kernelsu' drivers/Makefile
