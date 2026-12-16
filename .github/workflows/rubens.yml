@@ -147,8 +147,9 @@ jobs:
         cd $GITHUB_WORKSPACE/kernel_workspace/android-kernel
         export PATH=$GITHUB_WORKSPACE/kernel_workspace/clang-aosp/clang-r416183b/bin:$PATH
         export LLVM=1 LLVM_IAS=1
-        export KBUILD_BUILD_HOST=github
-        export KBUILD_BUILD_USER=droidspaces-builder
+        # 编译者与原厂逐字节一致（从原厂 boot.img 内核横幅提取：build-user@build-host）
+        export KBUILD_BUILD_USER=build-user
+        export KBUILD_BUILD_HOST=build-host
         # 编译时间钉死为原厂内核构建时间（原厂 uname -v：#1 SMP PREEMPT Wed Aug 28 22:16:09 UTC 2024）
         # 不设此变量则会嵌入 CI 实际运行时间，导致 uname -a / /proc/version 与原厂不一致
         export KBUILD_BUILD_TIMESTAMP="Wed Aug 28 22:16:09 UTC 2024"
