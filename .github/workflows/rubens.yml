@@ -149,12 +149,17 @@ jobs:
         export LLVM=1 LLVM_IAS=1
         export KBUILD_BUILD_HOST=github
         export KBUILD_BUILD_USER=droidspaces-builder
+        # 编译时间钉死为原厂内核构建时间（原厂 uname -v：#1 SMP PREEMPT Wed Aug 28 22:16:09 UTC 2024）
+        # 不设此变量则会嵌入 CI 实际运行时间，导致 uname -a / /proc/version 与原厂不一致
+        export KBUILD_BUILD_TIMESTAMP="Wed Aug 28 22:16:09 UTC 2024"
         export CLANG_TRIPLE=aarch64-linux-gnu-
         export CROSS_COMPILE=aarch64-linux-gnu-
         export CROSS_COMPILE_ARM32=arm-linux-gnueabi-
         make -j$(nproc) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 Image.gz
         echo "===== 内核版本字符串（必须与原厂一致）====="
         cat out/include/config/kernel.release
+        echo "===== 编译时间戳（应为 #1 SMP PREEMPT Wed Aug 28 22:16:09 UTC 2024）====="
+        cat out/include/generated/compile.h | grep UTS_VERSION || true
 
     - name: 导出关键结构体偏移（DWARF，用于与 vendor 模块内联偏移对表）
       run: |
